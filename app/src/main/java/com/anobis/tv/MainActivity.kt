@@ -108,6 +108,11 @@ class MainActivity : Activity() {
       if (p) p.classList.remove('tv-focused');
       if (lastFocus && document.contains(lastFocus)) {
         try { lastFocus.focus({ preventScroll: true }); } catch (err) {}
+      } else {
+        // عنصرِ فوکوس‌شده از DOM حذف شده (مثلاً سایت آن را بازسازی
+        // کرده)؛ فوکوس خودکار را از اول شروع کن.
+        tries = 0;
+        setTimeout(autoFocus, 300);
       }
       return;
     }
@@ -188,7 +193,12 @@ class MainActivity : Activity() {
   mark();
   new MutationObserver(function(){ clearTimeout(mt); mt = setTimeout(mark, 300); })
     .observe(document.documentElement, {childList: true, subtree: true});
-  setInterval(mark, 5000);
+  setInterval(function(){
+    mark();
+    // اگر فوکوس روی body افتاده و کاربر هنوز کلیدی نزده، فوکوس
+    // خودکار را از سر بگیر (گریدِ قسمت‌ها دیر لود شده یا DOM بازسازی شده).
+    if (!userMoved && document.activeElement === document.body) { tries = 0; autoFocus(); }
+  }, 5000);
 
   // معیارهای صفحه برای عیب‌یابیِ زوم: از طریق پلِ AnobisBridge به logcat
   // می‌رود؛ با `adb logcat -d | grep AnobisTV` خوانده می‌شود.
@@ -235,10 +245,12 @@ class MainActivity : Activity() {
   // صفحهٔ سریال دکمهٔ «پخش آنلاین» ندارد؛ فوکوس خودکار باید روی
   // اولین کاشیِ قسمت بنشیند تا قابِ طلایی همان اول دیده شود.
   function findFirstEpisode(){
-    var posters = document.querySelectorAll('a[href] div.poster, a[href] .poster');
+    // کاشی‌ها div.poster با tabindex=0 هستند و <a> داخلشان است
+    // (نه برعکس)؛ خودِ div.poster عنصرِ فوکوس‌پذیر است.
+    var posters = document.querySelectorAll('div.poster, .poster');
     for (var i = 0; i < posters.length; i++) {
       if (/قسمت/.test(norm(posters[i].textContent)) && visible(posters[i])) {
-        return posters[i].closest('a') || posters[i];
+        return posters[i];
       }
     }
     var all = document.querySelectorAll('[tabindex="0"],a[href],button');
@@ -249,7 +261,7 @@ class MainActivity : Activity() {
     return null;
   }
   var tries = 0;
-  (function autoFocus(){
+  function autoFocus(){
     if (userMoved) return;
     var b = findPlayBtn() || findFirstEpisode();
     // بدون اسکرول: scrollIntoView با block:'center' صفحهٔ جزئیات را
@@ -257,7 +269,8 @@ class MainActivity : Activity() {
     // می‌رفت. دکمهٔ «پخش آنلاین» نزدیکِ بالای صفحه است و نیازی به اسکرول ندارد.
     if (b) { b.focus({ preventScroll: true }); return; }
     if (++tries < 12) setTimeout(autoFocus, 500);
-  })();
+  }
+  autoFocus();
 
   function isFs(){ return document.fullscreenElement || document.webkitFullscreenElement; }
   function fsVideo(){
