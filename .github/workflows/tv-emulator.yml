@@ -1,0 +1,77 @@
+name: Test on Android TV 9
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # ایمیج تی‌وی API 28 = اندروید 9 (Pie)
+      - name: Install Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "system-images;android-28;android-tv;x86" \
+            "platforms;android-28" \
+            "emulator"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - run: gradle assembleDebug
+
+      - name: Run on the TV emulator and capture the screen
+        run: |
+          set -x
+          echo "no" | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+            -n tv28 -k "system-images;android-28;android-tv;x86" -d tv_1080p --force
+
+          "$ANDROID_HOME/emulator/emulator" -avd tv28 -no-window -no-audio \
+            -no-snapshot -gpu swiftshader_indirect -accel on \
+            -camera-back none -camera-front none > emulator.log 2>&1 &
+
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device
+          # تا بوت کامل باز شود
+          for i in $(seq 1 90); do
+            b=$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+            [ "$b" = "1" ] && break
+            sleep 5
+          done
+          "$ANDROID_HOME/platform-tools/adb" shell getprop ro.build.version.release
+          "$ANDROID_HOME/platform-tools/adb" shell getprop ro.build.version.sdk
+          "$ANDROID_HOME/platform-tools/adb" shell input keyevent KEYCODE_WAKEUP || true
+
+          "$ANDROID_HOME/platform-tools/adb" install -r app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/platform-tools/adb" logcat -c
+          "$ANDROID_HOME/platform-tools/adb" shell am start -n com.anobis.tv/.MainActivity
+          sleep 45
+          "$ANDROID_HOME/platform-tools/adb" exec-out screencap -p > tv-home.png
+          "$ANDROID_HOME/platform-tools/adb" logcat -d > logcat.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tv-android-9-results
+          path: |
+            tv-home.png
+            logcat.txt
+            emulator.log
