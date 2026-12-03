@@ -77,8 +77,8 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="#C0000000"
-        android:clickable="false"
-        android:focusable="false"
+        android:clickable="true"
+        android:focusable="true"
         android:visibility="gone">
 
         <!-- فقط دایرهٔ چرخان؛ بدون کارت و بدون متن تا دید کاربر را نبندد -->

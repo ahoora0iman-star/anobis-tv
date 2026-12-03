@@ -101,7 +101,7 @@ class MainActivity : Activity() {
   mark();
   new MutationObserver(function(){ clearTimeout(mt); mt = setTimeout(mark, 300); })
     .observe(document.documentElement, {childList: true, subtree: true});
-  setInterval(mark, 2000);
+  setInterval(mark, 5000);
 
   var SEL = 'a[href],button,input,select,textarea,[data-tvplayer],[onclick],[role="button"],[tabindex]:not([tabindex="-1"])';
   function visible(e){
@@ -396,7 +396,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // KEEP_SCREEN_ON فقط موقع پخش فول‌اسکرین روشن می‌شود (updateKeepScreenOn)
+        // نه همیشه؛ قبلاً حتی روی صفحهٔ اصلی هم صفحه خاموش نمی‌شد.
 
         webView = findViewById(R.id.webview)
         fullscreenContainer = findViewById(R.id.fullscreen_container)
@@ -439,7 +440,9 @@ class MainActivity : Activity() {
             textZoom = 100
             builtInZoomControls = false
             displayZoomControls = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            // COMPATIBILITY_MODE: محتوای httpِ مدیا/تصویر را می‌گذراند ولی
+            // اسکریپتِ http را نه؛ ALWAYS_ALLOW همه‌چیز را می‌گذراند.
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             cacheMode = WebSettings.LOAD_DEFAULT
             userAgentString = TV_UA
         }
@@ -544,6 +547,8 @@ class MainActivity : Activity() {
                 fullscreenContainer.visibility = View.VISIBLE
                 view.requestFocus()
                 fsTopVideo = false
+                fsProbing = false
+                updateKeepScreenOn()
                 handler.postDelayed({ probeFsVideo() }, 300)
             }
 
@@ -558,6 +563,9 @@ class MainActivity : Activity() {
 
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState)
+            // بعد از restore، onPageFinished ممکن است دوباره صدا نشود؛
+            // TV_JS را صریحاً دوباره تزریق کن تا ناوبری و پلیر خراب نمانند.
+            webView.evaluateJavascript(TV_JS, null)
             finishSplash()
         } else {
             webView.loadUrl(startUrl())
@@ -671,6 +679,12 @@ class MainActivity : Activity() {
 
     // ---------- پخش ----------
 
+    /** صفحه فقط موقع پخش فول‌اسکرین روشن می‌ماند. */
+    private fun updateKeepScreenOn() {
+        if (customView != null) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
     private fun exitFullscreen() {
         val v = customView ?: return
         webView.evaluateJavascript("window.__tvShowSiteControls && window.__tvShowSiteControls()", null)
@@ -680,6 +694,7 @@ class MainActivity : Activity() {
         customView = null
         fsTopVideo = false
         fsProbing = false
+        updateKeepScreenOn()
         customViewCallback?.onCustomViewHidden()
         customViewCallback = null
         webView.requestFocus()
@@ -769,7 +784,14 @@ class MainActivity : Activity() {
             KeyEvent.KEYCODE_MEDIA_REWIND -> "'seek',-$SEEK_SECONDS"
             else -> null
         }
-        if (mediaCmd != null) { if (down) { video(mediaCmd); showOsd() }; return true }
+        // دکمه‌های مدیا فقط موقع پخش فول‌اسکرین مالِ ما هستند؛ بیرون از آن
+        // نباید خورده شوند تا سایت/لانچر خودشان واکنش نشان دهند.
+        // seek با نگه‌داشتن دکمه هم فقط یک‌بار اجرا می‌شود (repeatCount).
+        if (mediaCmd != null) {
+            if (customView == null) return super.dispatchKeyEvent(event)
+            if (down && event.repeatCount == 0) { video(mediaCmd); showOsd() }
+            return true
+        }
 
         if (code == KeyEvent.KEYCODE_BACK) {
             if (event.action == KeyEvent.ACTION_UP) {
@@ -797,11 +819,11 @@ class MainActivity : Activity() {
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        if (down) { video("'seek',-$SEEK_SECONDS"); showOsd() }
+                        if (down && event.repeatCount == 0) { video("'seek',-$SEEK_SECONDS"); showOsd() }
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        if (down) { video("'seek',$SEEK_SECONDS"); showOsd() }
+                        if (down && event.repeatCount == 0) { video("'seek',$SEEK_SECONDS"); showOsd() }
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
@@ -839,8 +861,12 @@ class MainActivity : Activity() {
         webView.saveState(outState)
     }
 
-    override fun onResume() { super.onResume(); webView.onResume() }
+    override fun onResume() { super.onResume(); webView.onResume(); updateKeepScreenOn() }
     override fun onPause() {
+        // رفتن به Home / قفل صفحه: ویدیو را صریحاً pause کن تا صدا ادامه پیدا نکند.
+        // WebView.onPause به‌تنهایی تضمین نمی‌کند صدا قطع شود.
+        if (customView != null) video("'pause',0")
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         webView.onPause()
         CookieManager.getInstance().flush()
         super.onPause()
@@ -848,7 +874,14 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         logoPulse?.cancel()
-        webView.destroy()
+        try {
+            webView.stopLoading()
+            (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+            webView.removeAllViews()
+            webView.destroy()
+        } catch (_: Exception) {
+            try { webView.destroy() } catch (_: Exception) { }
+        }
         super.onDestroy()
     }
 }
