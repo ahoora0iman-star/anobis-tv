@@ -486,11 +486,18 @@ class MainActivity : Activity() {
             cacheMode = WebSettings.LOAD_DEFAULT
             userAgentString = TV_UA
         }
-        // setInitialScale(0) یعنی «خودت جا بده»: با useWideViewPort +
-        // loadWithOverviewMode صفحه به عرضِ تلویزیون فیت می‌شود. قبلاً ۱۰۰
-        // بود و صفحه با زومِ ۱۰۰٪ رندر می‌شد؛ منوی سمت راست و ردیفِ پایین
-        // از صفحه بیرون می‌زدند و اسکرول می‌خواستند.
-        webView.setInitialScale(0)
+        // زومِ واقعی: چیدمانِ سایت سیّال (۱۰۰٪ عرض، 100vh) است، پس
+        // «فیت به عرض» با overview mode هیچ‌کاری نمی‌کند — setInitialScale(0)
+        // در کد ۸ هم چیزی را درست نکرد. مشکل این است که viewport‏ِ CSS
+        // تلویزیون فقط ۹۶۰×۵۴۰ است (تراکم 320dpi یعنی مقیاسِ ۲×): منوی
+        // ۹تایی دقیقاً ۵۴۰ پیکسل می‌شود و ردیفِ دومِ پوسترها زیرِ تا
+        // می‌ماند. پس زوم را طوری می‌گذاریم که viewport‏ای حدود ۱۲۸۰×۷۲۰
+        // پیکسلِ CSS داشته باشیم: این تلویزیون ۷۵٪، تلویزیونِ با تراکمِ
+        // کمتر خودش ۱۰۰٪ می‌ماند.
+        val dm = resources.displayMetrics
+        val cssWidth = dm.widthPixels / dm.density
+        val initialScale = (cssWidth / 1280f * 100).toInt().coerceIn(50, 100)
+        webView.setInitialScale(initialScale)
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         if (Build.VERSION.SDK_INT >= 26) webView.defaultFocusHighlightEnabled = false
 
