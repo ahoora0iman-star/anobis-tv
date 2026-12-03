@@ -95,10 +95,26 @@ class MainActivity : Activity() {
   // کادرِ فوکوس فقط به :focus تکیه نکند: بعضی المان‌ها (مثلاً «پخش آنلاین»
   // که autoFocus رویش می‌نشیند) outline را نشان نمی‌دادند. با focusin یک
   // کلاسِ صریح روی المانِ فوکوس‌شده می‌گذاریم تا کادرِ طلایی همیشه دیده شود.
+  // فوکوس روی body یعنی هیچ عنصر واقعی فوکوس ندارد (بعد از requestFocus
+  // وب‌ویو یا حذفِ عنصرِ فوکوس‌شده توسط JS خودِ سایت) — قاب را روی body
+  // نگذار: outline-offsetِ ۴ پیکسل قاب را کاملاً بیرونِ صفحه می‌اندازد و
+  // دیده نمی‌شود. در عوض فوکوسِ قبلی را برگردان.
+  var lastFocus = null;
   document.addEventListener('focusin', function(ev){
+    var t = ev.target;
+    if (!t || !t.classList) return;
+    if (t === document.body || t === document.documentElement) {
+      var p = document.querySelector('.tv-focused');
+      if (p) p.classList.remove('tv-focused');
+      if (lastFocus && document.contains(lastFocus)) {
+        try { lastFocus.focus({ preventScroll: true }); } catch (err) {}
+      }
+      return;
+    }
     var p = document.querySelector('.tv-focused');
-    if (p && p !== ev.target) p.classList.remove('tv-focused');
-    if (ev.target && ev.target.classList) ev.target.classList.add('tv-focused');
+    if (p && p !== t) p.classList.remove('tv-focused');
+    t.classList.add('tv-focused');
+    lastFocus = t;
   });
 
   function area(e){ var r = e.getBoundingClientRect(); return r.width * r.height; }
@@ -124,6 +140,28 @@ class MainActivity : Activity() {
     [].forEach.call(document.querySelectorAll('iframe'), function(f){
       var r = f.getBoundingClientRect();
       if (r.width > 300 && r.height > 150) markPlayer(f);
+    });
+    // بافرِ بیشتر برای اینترنتِ کند: preload=auto تا مرورگر از همان اول
+    // جلوتر بافر کند و پخش کمتر قطع شود. load() صدا نمی‌زنیم تا ویدیوی
+    // در حال پخش از اول شروع نشود. mark() با هر تغییرِ DOM و هر ۵ ثانیه
+    // دوباره می‌دود، پس ویدیوهای تازه‌اضافه‌شده هم می‌گیرند.
+    [].forEach.call(document.querySelectorAll('video'), function(v){
+      try { if (v.preload !== 'auto') v.preload = 'auto'; } catch (err) {}
+    });
+    // پخش‌کننده‌ها معمولاً آی‌فریمِ هاستِ ویدیو هستند و DOM داخلشان
+    // cross-origin است؛ preloadشان را نمی‌توانیم عوض کنیم، ولی به
+    // هاستشان preconnect می‌زنیم تا بافرِ اول زودتر شروع شود.
+    [].forEach.call(document.querySelectorAll('iframe'), function(f){
+      try {
+        var r = f.getBoundingClientRect();
+        if (r.width < 300 || r.height < 150) return;
+        var u = new URL(f.src || '', location.href);
+        if (u.origin === location.origin) return;
+        if (document.querySelector('link[rel="preconnect"][href="' + u.origin + '"]')) return;
+        var l = document.createElement('link');
+        l.rel = 'preconnect'; l.href = u.origin;
+        (document.head || document.documentElement).appendChild(l);
+      } catch (err) {}
     });
     [].forEach.call(document.querySelectorAll('[onclick],[role="button"]'), function(e){
       if (!e.hasAttribute('tabindex')) e.setAttribute('tabindex', '0');
@@ -193,7 +231,10 @@ class MainActivity : Activity() {
   (function autoFocus(){
     if (userMoved) return;
     var b = findPlayBtn();
-    if (b) { b.focus(); b.scrollIntoView({block: 'center'}); return; }
+    // بدون اسکرول: scrollIntoView با block:'center' صفحهٔ جزئیات را
+    // آن‌قدر جابه‌جا می‌کرد که عنوان و بالای پوستر از بالای صفحه بیرون
+    // می‌رفت. دکمهٔ «پخش آنلاین» نزدیکِ بالای صفحه است و نیازی به اسکرول ندارد.
+    if (b) { b.focus({ preventScroll: true }); return; }
     if (++tries < 12) setTimeout(autoFocus, 500);
   })();
 
@@ -554,15 +595,18 @@ class MainActivity : Activity() {
                 }
             }
 
-            // اولین نقاشی صفحه: زودترین لحظه‌ای که کاربر محتوا را می‌بیند
+            // اولین نقاشی صفحه: زودترین لحظه‌ای که کاربر محتوا را می‌بیند.
+            // TV_JS را همین‌جا تزریق می‌کنیم تا متا پیش از بیشترِ نقاشی‌ها
+            // اصلاح شود و صفحه اصلاً با زومِ اشتباه دیده نشود. نگهبان
+            // __tv در TV_JS تزریقِ دوباره در onPageFinished را بی‌اثر می‌کند.
             override fun onPageCommitVisible(view: WebView, url: String) {
                 navigationStarted = false
                 pageCommitted = true
-                if (!isBootstrap(url)) contentReady = true
+                if (!isBootstrap(url)) {
+                    contentReady = true
+                    view.evaluateJavascript(TV_JS) { hideBusyAfterReflow() }
+                }
                 startTicker()
-                // صفحه پس از اعمال viewport دوباره چیده می‌شود؛ اسپینر را تا
-                // پایان این چیدمان نگه می‌داریم تا فلش بزرگ‌نمایی دیده نشود.
-                handler.postDelayed({ hideBusyNow() }, 220)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
@@ -571,14 +615,11 @@ class MainActivity : Activity() {
                     getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                         .putBoolean(KEY_SKIN_OK, true).apply()
                 } else {
-                    view.evaluateJavascript(TV_JS, null)
+                    view.evaluateJavascript(TV_JS) { hideBusyAfterReflow() }
                     contentReady = true
                 }
                 navigationStarted = false
                 pageCommitted = true
-                // همان دلیلی که در onPageCommitVisible هست: تا چیدمان دوبارهٔ
-                // صفحه تمام نشود اسپینر را برنمی‌داریم.
-                handler.postDelayed({ hideBusyNow() }, 220)
                 startTicker()
                 if (customView == null) view.requestFocus()
             }
@@ -734,6 +775,13 @@ class MainActivity : Activity() {
                 // وگرنه کلیدهای جهت‌دار به صفحه نمی‌رسند و «پایین» هیچ‌کاری نمی‌کند.
                 if (customView == null) webView.requestFocus()
             }.start()
+    }
+
+    // اسپینر را فقط وقتی بردار که JS اجرا شده و چیدمانِ دوباره پس از
+    // اصلاح متا نشسته باشد؛ وگرنه صفحه چند ثانیه با زومِ اشتباه دیده
+    // می‌شود و بعد درست می‌شود.
+    private fun hideBusyAfterReflow() {
+        handler.postDelayed({ hideBusyNow() }, 450)
     }
 
     /**
