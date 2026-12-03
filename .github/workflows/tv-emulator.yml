@@ -9,6 +9,8 @@ jobs:
   emulator:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -75,3 +77,13 @@ jobs:
             tv-home.png
             logcat.txt
             emulator.log
+
+      # نتیجه را روی ریلیز بگذار تا بدون لاگین هم قابل دیدن باشد
+      - name: Publish results
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete tv-test --yes --cleanup-tag || true
+          gh release create tv-test -t "تست اندروید تی‌وی ۹" -n "نتیجهٔ اجرای $GITHUB_SHA" \
+            tv-home.png logcat.txt emulator.log || true
