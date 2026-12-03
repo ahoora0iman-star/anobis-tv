@@ -68,6 +68,17 @@ class MainActivity : Activity() {
   fixViewport();
   setTimeout(fixViewport, 500);
 
+  // زومِ CSS روی ریشهٔ سند: مطمئن‌ترین اهرم. متای viewport بعد از لود
+  // لزوماً چیدمان را از نو نمی‌سازد (برای همین کد ۱۰ هم فرقی نکرد)، ولی
+  // zoom بلافاصله کلِ صفحه را کوچک می‌کند تا viewport‏ای حدود ۱۲۸۰
+  // پیکسلِ CSS جا بشود — همان اندازه‌ای که در مرورگرِ تلویزیون درست
+  // دیده می‌شود. روی تلویزیونِ کاربر: innerWidth‏=۹۶۰ پس zoom‏=۰٫۷۵.
+  (function(){
+    var zw = window.innerWidth || 960;
+    var z = Math.min(1, zw / 1280);
+    if (z < 1) document.documentElement.style.zoom = z;
+  })();
+
   var userMoved = false;
   window.addEventListener('keydown', function(){ userMoved = true; }, true);
 
