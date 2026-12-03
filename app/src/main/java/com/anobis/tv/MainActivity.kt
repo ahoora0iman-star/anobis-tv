@@ -866,24 +866,11 @@ class MainActivity : Activity() {
             return super.dispatchKeyEvent(event)
         }
 
-        // جهت‌ها بیرون از فول‌اسکرین: مستقیم از Kotlin ناوبریِ JS را صدا
-        // بزن و کلید را مصرف کن تا WebView آن را برای ناوبریِ نیتیوِ خودش
-        // نخورد و keydown به صفحه نرسد (علتِ «پایین می‌زنم هیچی نمی‌شود»
-        // روی صفحهٔ سریال). Enter/Center دست نمی‌خورد تا کلیکِ نیتیو بماند.
-        if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN ||
-            code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) {
-            if (down) {
-                val key = when (code) {
-                    KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp"
-                    KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown"
-                    KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft"
-                    else -> "ArrowRight"
-                }
-                webView.evaluateJavascript("window.__tvNav ? window.__tvNav('$key') : false", null)
-            }
-            return true
-        }
-
+        // توجه: در کد ۶ همین‌جا کلیدهای جهت‌دار را از Kotlin می‌گرفتیم و
+        // __tvNav را صدا می‌زدیم، ولی نتیجه این شد که جهت‌ها کلاً از کار
+        // افتادند؛ پس این مسیر برگردانده شد و جهت‌ها مثل قبل از راه
+        // super.dispatchKeyEvent به WebView و لیسنرهای keydown صفحه می‌رسند.
+        // __tvNav در JS می‌ماند ولی Kotlin صدایش نمی‌زند.
         when (code) {
             KeyEvent.KEYCODE_MENU -> {
                 if (down) { armBusy(); webView.reload() }
