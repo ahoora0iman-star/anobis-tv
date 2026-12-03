@@ -43,6 +43,11 @@ class MainActivity : Activity() {
         private const val PREFS = "anobis"
         private const val KEY_SKIN_OK = "skin_cookie_ok"
 
+        // OSD کنترل پخش چقدر روی تصویر بماند
+        private const val OSD_VISIBLE_MS = 4000L
+        // چند بار عنصر فول‌اسکرین را بررسی کنیم تا مطمئن شویم ویدیو است
+        private const val FS_PROBE_TRIES = 6
+
         private val TV_JS = """
 (function(){
   if (window.__tv) return; window.__tv = 1;
@@ -304,10 +309,18 @@ class MainActivity : Activity() {
     private var tickerRunning = false
     private var logoPulse: ObjectAnimator? = null
 
-    private val hideOsdTask = Runnable { osd.visibility = View.GONE }
+    private var osdShownAt = 0L
+    private val hideOsdTask = Runnable { hideOsdNow() }
     private val pollOsdTask = object : Runnable {
         override fun run() {
-            if (osd.visibility == View.VISIBLE) { updateOsd(); handler.postDelayed(this, 500) }
+            if (osd.visibility != View.VISIBLE) return
+            // نگهبان: اگر تایمر پنهان‌سازی به هر دلیلی از دست برود، OSD بیش از این نمی‌ماند
+            if (SystemClock.elapsedRealtime() - osdShownAt > OSD_VISIBLE_MS + 400) {
+                hideOsdNow()
+                return
+            }
+            updateOsd()
+            handler.postDelayed(this, 500)
         }
     }
 
@@ -493,13 +506,7 @@ class MainActivity : Activity() {
                 fullscreenContainer.visibility = View.VISIBLE
                 view.requestFocus()
                 fsTopVideo = false
-                handler.postDelayed({
-                    if (customView == null) return@postDelayed
-                    webView.evaluateJavascript(
-                        "(function(){var f=document.fullscreenElement||document.webkitFullscreenElement;" +
-                        "return !!(f&&(f.tagName==='VIDEO'||f.querySelector('video')));})()"
-                    ) { r -> fsTopVideo = r == "true"; if (fsTopVideo) showOsd() }
-                }, 300)
+                handler.postDelayed({ probeFsVideo() }, 300)
             }
 
             override fun onHideCustomView() = exitFullscreen()
@@ -628,9 +635,7 @@ class MainActivity : Activity() {
 
     private fun exitFullscreen() {
         val v = customView ?: return
-        handler.removeCallbacks(hideOsdTask)
-        handler.removeCallbacks(pollOsdTask)
-        osd.visibility = View.GONE
+        hideOsdNow()
         fullscreenContainer.removeView(v)
         fullscreenContainer.visibility = View.GONE
         customView = null
@@ -644,11 +649,37 @@ class MainActivity : Activity() {
     private fun video(cmd: String) =
         webView.evaluateJavascript("window.__tvVideo && window.__tvVideo($cmd)", null)
 
+    /**
+     * آیا عنصری که تمام‌صفحه شده خودِ ویدیو است؟ ممکن است صفحه عنصر فول‌اسکرین را
+     * کمی دیرتر از باز شدن نمای سفارشی ست کند، پس چند بار می‌پرسیم؛ وگرنه
+     * fsTopVideo گاهی اشتباه false می‌ماند و کنترل‌ها به‌جای OSD برنامه به
+     * خودِ نمای ویدیو می‌روند و همان‌جا روی تصویر جا می‌مانند.
+     */
+    private fun probeFsVideo(attempt: Int = 0) {
+        if (customView == null) return
+        webView.evaluateJavascript(
+            "(function(){var f=document.fullscreenElement||document.webkitFullscreenElement;" +
+            "return !!(f&&(f.tagName==='VIDEO'||f.querySelector('video')));})()"
+        ) { r ->
+            if (customView == null) return@evaluateJavascript
+            fsTopVideo = r == "true"
+            if (fsTopVideo) showOsd()
+            else if (attempt < FS_PROBE_TRIES) handler.postDelayed({ probeFsVideo(attempt + 1) }, 400)
+        }
+    }
+
     private fun showOsd() {
         if (customView == null || !fsTopVideo) return
+        osdShownAt = SystemClock.elapsedRealtime()
         osd.visibility = View.VISIBLE
         handler.removeCallbacks(pollOsdTask); handler.post(pollOsdTask)
-        handler.removeCallbacks(hideOsdTask); handler.postDelayed(hideOsdTask, 4000)
+        handler.removeCallbacks(hideOsdTask); handler.postDelayed(hideOsdTask, OSD_VISIBLE_MS)
+    }
+
+    private fun hideOsdNow() {
+        handler.removeCallbacks(hideOsdTask)
+        handler.removeCallbacks(pollOsdTask)
+        osd.visibility = View.GONE
     }
 
     private fun updateOsd() {
@@ -662,7 +693,6 @@ class MainActivity : Activity() {
                 osdTime.text = fmt(cur)
                 osdDuration.text = fmt(dur)
                 osdProgress.progress = if (dur > 0) (cur / dur * 1000).toInt() else 0
-                if (paused) handler.removeCallbacks(hideOsdTask)
             } catch (_: Exception) { }
         }
     }
