@@ -10,8 +10,8 @@ android {
     defaultConfig {
         applicationId = "com.anobis.tv"
         minSdk = 23
-        targetSdk = 35
-        versionCode = 4
+        targetSdk = 34
+        versionCode = 5
         versionName = "1.3"
     }
     buildTypes {
