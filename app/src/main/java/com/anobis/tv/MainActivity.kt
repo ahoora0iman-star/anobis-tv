@@ -55,6 +55,19 @@ class MainActivity : Activity() {
 (function(){
   if (window.__tv) return; window.__tv = 1;
 
+  // زومِ واقعیِ صفحه این‌جاست، نه در setInitialScale: متای viewport‏ِ
+  // سایت `width=device-width, initial-scale=1.0` است و initial-scale‏ِ
+  // متا روی setInitialScale‏ِ Kotlin سوار می‌شود؛ برای همین کد ۹ هم
+  // هیچ تغییری نکرد. متا را به عرضِ ۱۲۸۰ و مقیاسِ ۰٫۷۵ عوض می‌کنیم تا
+  // viewport‏ای ۱۲۸۰×۷۲۰ داشته باشیم و منو و ردیف‌ها جا بشوند.
+  // (با loadWithOverviewMode، خودِ WebView به‌اندازهٔ لازم زوم‌اوت می‌کند.)
+  function fixViewport(){
+    var m = document.querySelector('meta[name="viewport"]');
+    if (m) m.setAttribute('content', 'width=1280, initial-scale=0.75, minimum-scale=0.75, maximum-scale=0.75, user-scalable=no');
+  }
+  fixViewport();
+  setTimeout(fixViewport, 500);
+
   var userMoved = false;
   window.addEventListener('keydown', function(){ userMoved = true; }, true);
 
@@ -438,6 +451,10 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
         // KEEP_SCREEN_ON فقط موقع پخش فول‌اسکرین روشن می‌شود (updateKeepScreenOn)
         // نه همیشه؛ قبلاً حتی روی صفحهٔ اصلی هم صفحه خاموش نمی‌شد.
+
+        // دیباگِ WebView برای عیب‌یابیِ زنده از روی مک (Chrome DevTools از
+        // طریق adb forward). فقط بیلدِ دیباگ است؛ در بیلدِ release باید خاموش شود.
+        WebView.setWebContentsDebuggingEnabled(true)
 
         webView = findViewById(R.id.webview)
         fullscreenContainer = findViewById(R.id.fullscreen_container)
