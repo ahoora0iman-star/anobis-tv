@@ -96,6 +96,18 @@ class MainActivity : Activity() {
     [].forEach.call(document.querySelectorAll('[onclick],[role="button"]'), function(e){
       if (!e.hasAttribute('tabindex')) e.setAttribute('tabindex', '0');
     });
+    // قسمت‌ها: روی این سایت لیست قسمت‌ها معمولاً <div>/<li>/<span> است، نه
+    // <a> یا <button>؛ بدون tabindex نه فوکوسِ نیتیو می‌گیرند و نه در
+    // items() می‌آیند، پس جهتِ پایین هیچ‌وقت روی‌شان نمی‌نشیند.
+    // فقط برگ‌هایی که متن‌شان «قسمت» دارد (یا کلاس episode/part دارند)
+    // را فوکوس‌پذیر می‌کنیم تا ناوبری به المان‌های متنیِ بزرگ نپرد.
+    [].forEach.call(document.querySelectorAll('div,li,span'), function(e){
+      if (e.hasAttribute('tabindex')) return;
+      var t = (e.textContent || '').trim();
+      var c = (e.className || '').toString();
+      if ((/قسمت/.test(t) && t.length < 80 && e.children.length <= 2) ||
+          /episode|dl-link|download/i.test(c)) e.setAttribute('tabindex', '0');
+    });
   }
   var mt = null;
   mark();
@@ -103,7 +115,7 @@ class MainActivity : Activity() {
     .observe(document.documentElement, {childList: true, subtree: true});
   setInterval(mark, 5000);
 
-  var SEL = 'a[href],button,input,select,textarea,[data-tvplayer],[onclick],[role="button"],[tabindex]:not([tabindex="-1"])';
+  var SEL = 'a[href],button,input,select,textarea,[data-tvplayer],[onclick],[role="button"],[tabindex]:not([tabindex="-1"]),[class*="episode"],[class*="part"],[data-episode]';
   function visible(e){
     var r = e.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return false;
@@ -270,6 +282,17 @@ class MainActivity : Activity() {
   }
 
   var DIRS = {ArrowUp: [0,-1], ArrowDown: [0,1], ArrowLeft: [-1,0], ArrowRight: [1,0]};
+
+  // نقطهٔ ورود ناوبری برای Kotlin: کلیدهای جهت‌دار را WebView گاهی برای
+  // ناوبریِ نیتیوِ خودش مصرف می‌کند و keydown به صفحه نمی‌رسد، پس جهتِ
+  // پایین روی صفحهٔ سریال هیچ اتفاقی نمی‌انداخت. Kotlin مستقیم nav را
+  // صدا می‌زند؛ لیسنرهای keydownِ بالا فقط پشتیبان‌اند.
+  window.__tvNav = function(key){
+    var d = DIRS[key]; if (!d) return false;
+    var cur = document.activeElement, tag = cur ? cur.tagName : '';
+    if ((tag === 'INPUT' || tag === 'TEXTAREA') && d[1] === 0) return false;
+    nav(d); return true;
+  };
 
   window.addEventListener('keydown', function(ev){
     if (isFs()) return;
@@ -641,7 +664,7 @@ class MainActivity : Activity() {
         busy.alpha = 0f
         busy.animate().alpha(1f).setDuration(140).start()
         handler.removeCallbacks(busyGuard)
-        handler.postDelayed(busyGuard, 20000)
+        handler.postDelayed(busyGuard, 8000)
     }
 
     private fun hideBusyNow() {
@@ -650,7 +673,12 @@ class MainActivity : Activity() {
         if (busy.visibility != View.VISIBLE) return
         busy.animate().cancel()
         busy.animate().alpha(0f).setDuration(120)
-            .withEndAction { busy.visibility = View.GONE }.start()
+            .withEndAction {
+                busy.visibility = View.GONE
+                // بعد از رفتنِ لودینگ، فوکوس باید برگردد روی WebView؛
+                // وگرنه کلیدهای جهت‌دار به صفحه نمی‌رسند و «پایین» هیچ‌کاری نمی‌کند.
+                if (customView == null) webView.requestFocus()
+            }.start()
     }
 
     /**
@@ -836,6 +864,24 @@ class MainActivity : Activity() {
                     event.action, KeyEvent.KEYCODE_SPACE, event.repeatCount))
             }
             return super.dispatchKeyEvent(event)
+        }
+
+        // جهت‌ها بیرون از فول‌اسکرین: مستقیم از Kotlin ناوبریِ JS را صدا
+        // بزن و کلید را مصرف کن تا WebView آن را برای ناوبریِ نیتیوِ خودش
+        // نخورد و keydown به صفحه نرسد (علتِ «پایین می‌زنم هیچی نمی‌شود»
+        // روی صفحهٔ سریال). Enter/Center دست نمی‌خورد تا کلیکِ نیتیو بماند.
+        if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN ||
+            code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            if (down) {
+                val key = when (code) {
+                    KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp"
+                    KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown"
+                    KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft"
+                    else -> "ArrowRight"
+                }
+                webView.evaluateJavascript("window.__tvNav ? window.__tvNav('$key') : false", null)
+            }
+            return true
         }
 
         when (code) {
