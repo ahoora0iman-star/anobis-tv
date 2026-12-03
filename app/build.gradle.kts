@@ -11,7 +11,7 @@ android {
         applicationId = "com.anobis.tv"
         minSdk = 23
         targetSdk = 34
-        versionCode = 7
+        versionCode = 8
         versionName = "1.3"
     }
     buildTypes {

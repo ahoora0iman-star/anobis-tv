@@ -66,8 +66,16 @@ class MainActivity : Activity() {
   function busyOff(){ bridge('ready'); }
 
   var st = document.createElement('style');
-  st.textContent = ':focus{outline:6px solid #FFD580 !important;outline-offset:4px;border-radius:6px;box-shadow:0 0 0 2px rgba(255,213,128,0.35) !important}';
+  st.textContent = ':focus,.tv-focused{outline:6px solid #FFD580 !important;outline-offset:4px;border-radius:6px;box-shadow:0 0 0 3px rgba(255,213,128,0.45),0 0 28px rgba(255,213,128,0.75) !important}';
   (document.head || document.documentElement).appendChild(st);
+  // کادرِ فوکوس فقط به :focus تکیه نکند: بعضی المان‌ها (مثلاً «پخش آنلاین»
+  // که autoFocus رویش می‌نشیند) outline را نشان نمی‌دادند. با focusin یک
+  // کلاسِ صریح روی المانِ فوکوس‌شده می‌گذاریم تا کادرِ طلایی همیشه دیده شود.
+  document.addEventListener('focusin', function(ev){
+    var p = document.querySelector('.tv-focused');
+    if (p && p !== ev.target) p.classList.remove('tv-focused');
+    if (ev.target && ev.target.classList) ev.target.classList.add('tv-focused');
+  });
 
   function area(e){ var r = e.getBoundingClientRect(); return r.width * r.height; }
   function rootOf(el){
@@ -114,6 +122,15 @@ class MainActivity : Activity() {
   new MutationObserver(function(){ clearTimeout(mt); mt = setTimeout(mark, 300); })
     .observe(document.documentElement, {childList: true, subtree: true});
   setInterval(mark, 5000);
+
+  // معیارهای صفحه برای عیب‌یابیِ زوم: از طریق پلِ AnobisBridge به logcat
+  // می‌رود؛ با `adb logcat -d | grep AnobisTV` خوانده می‌شود.
+  function logMetrics(){
+    bridge('log', 'metrics inner=' + innerWidth + 'x' + innerHeight +
+      ' scrollW=' + (document.documentElement.scrollWidth || 0) +
+      ' dpr=' + (window.devicePixelRatio || 1));
+  }
+  setTimeout(logMetrics, 1500);
 
   var SEL = 'a[href],button,input,select,textarea,[data-tvplayer],[onclick],[role="button"],[tabindex]:not([tabindex="-1"]),[class*="episode"],[class*="part"],[data-episode]';
   function visible(e){
@@ -469,8 +486,11 @@ class MainActivity : Activity() {
             cacheMode = WebSettings.LOAD_DEFAULT
             userAgentString = TV_UA
         }
-        // scale=100 means 1.0x — no zoom-to-fit, no reflow flash
-        webView.setInitialScale(100)
+        // setInitialScale(0) یعنی «خودت جا بده»: با useWideViewPort +
+        // loadWithOverviewMode صفحه به عرضِ تلویزیون فیت می‌شود. قبلاً ۱۰۰
+        // بود و صفحه با زومِ ۱۰۰٪ رندر می‌شد؛ منوی سمت راست و ردیفِ پایین
+        // از صفحه بیرون می‌زدند و اسکرول می‌خواستند.
+        webView.setInitialScale(0)
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         if (Build.VERSION.SDK_INT >= 26) webView.defaultFocusHighlightEnabled = false
 
@@ -686,6 +706,12 @@ class MainActivity : Activity() {
      * اگر کلیک منجر به ناوبری نشود، لودینگ خودش جمع می‌شود.
      */
     inner class BusyBridge {
+        // فقط برای لاگِ عیب‌یابی از JS (مثلاً معیارهای صفحه در logMetrics).
+        @JavascriptInterface
+        fun log(msg: String) {
+            android.util.Log.d("AnobisTV", msg)
+        }
+
         @JavascriptInterface
         fun loading() {
             runOnUiThread {
