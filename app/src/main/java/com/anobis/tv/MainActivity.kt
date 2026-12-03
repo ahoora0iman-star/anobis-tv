@@ -90,7 +90,7 @@ class MainActivity : Activity() {
   function busyOff(){ bridge('ready'); }
 
   var st = document.createElement('style');
-  st.textContent = ':focus,.tv-focused{outline:6px solid #FFD580 !important;outline-offset:4px;border-radius:6px;box-shadow:0 0 0 3px rgba(255,213,128,0.45),0 0 28px rgba(255,213,128,0.75) !important}';
+  st.textContent = ':focus:not(body):not(html),.tv-focused{outline:6px solid #FFD580 !important;outline-offset:2px;border-radius:6px;box-shadow:0 0 0 3px rgba(255,213,128,0.45),0 0 28px rgba(255,213,128,0.75) !important}';
   (document.head || document.documentElement).appendChild(st);
   // کادرِ فوکوس فقط به :focus تکیه نکند: بعضی المان‌ها (مثلاً «پخش آنلاین»
   // که autoFocus رویش می‌نشیند) outline را نشان نمی‌دادند. با focusin یک
@@ -173,9 +173,14 @@ class MainActivity : Activity() {
     // را فوکوس‌پذیر می‌کنیم تا ناوبری به المان‌های متنیِ بزرگ نپرد.
     [].forEach.call(document.querySelectorAll('div,li,span'), function(e){
       if (e.hasAttribute('tabindex')) return;
+      // داخل <a> یا <button> باشد خودش فوکوس‌پذیر است؛ tabindexِ اضافه
+      // فقط یک توقفِ تکراری در ناوبری می‌سازد.
+      if (e.closest('a,button,[role="button"]')) return;
       var t = (e.textContent || '').trim();
       var c = (e.className || '').toString();
-      if ((/قسمت/.test(t) && t.length < 80 && e.children.length <= 2) ||
+      // «قسمت» به‌تنهایی کافی نیست («تعداد کل قسمت ها:12» هم دارد)؛
+      // شماره یا ترتیبِ قسمت را بخواه: «قسمت ۱»، «قسمت اول» و...
+      if ((/قسمت\s*([0-9۰-۹]+|اول|دوم|سوم|چهارم|پنجم|ششم|هفتم|هشتم|نهم|دهم|یازدهم|دوازدهم)/.test(t) && t.length < 80 && e.children.length <= 2) ||
           /episode|dl-link|download/i.test(c)) e.setAttribute('tabindex', '0');
     });
   }
@@ -227,10 +232,26 @@ class MainActivity : Activity() {
     if (best.tabIndex < 0) best.setAttribute('tabindex', '0');
     return best;
   }
+  // صفحهٔ سریال دکمهٔ «پخش آنلاین» ندارد؛ فوکوس خودکار باید روی
+  // اولین کاشیِ قسمت بنشیند تا قابِ طلایی همان اول دیده شود.
+  function findFirstEpisode(){
+    var posters = document.querySelectorAll('a[href] div.poster, a[href] .poster');
+    for (var i = 0; i < posters.length; i++) {
+      if (/قسمت/.test(norm(posters[i].textContent)) && visible(posters[i])) {
+        return posters[i].closest('a') || posters[i];
+      }
+    }
+    var all = document.querySelectorAll('[tabindex="0"],a[href],button');
+    for (var j = 0; j < all.length; j++) {
+      var tx = norm(all[j].textContent);
+      if (/قسمت\s*([0-9۰-۹]+|اول|دوم|سوم|چهارم|پنجم)/.test(tx) && visible(all[j])) return all[j];
+    }
+    return null;
+  }
   var tries = 0;
   (function autoFocus(){
     if (userMoved) return;
-    var b = findPlayBtn();
+    var b = findPlayBtn() || findFirstEpisode();
     // بدون اسکرول: scrollIntoView با block:'center' صفحهٔ جزئیات را
     // آن‌قدر جابه‌جا می‌کرد که عنوان و بالای پوستر از بالای صفحه بیرون
     // می‌رفت. دکمهٔ «پخش آنلاین» نزدیکِ بالای صفحه است و نیازی به اسکرول ندارد.
