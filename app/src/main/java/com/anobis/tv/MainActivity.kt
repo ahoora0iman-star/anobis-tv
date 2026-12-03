@@ -45,8 +45,11 @@ class MainActivity : Activity() {
 
         // OSD کنترل پخش چقدر روی تصویر بماند
         private const val OSD_VISIBLE_MS = 4000L
-        // چند بار عنصر فول‌اسکرین را بررسی کنیم تا مطمئن شویم ویدیو است
-        private const val FS_PROBE_TRIES = 6
+        // بررسی عنصر فول‌اسکرین: قبلاً فقط ۶ بار (حدود ۲٫۷ ثانیه) چک می‌شد و اگر
+        // ست‌شدن fullscreenElement دیر می‌کرد، fsTopVideo برای همیشه false می‌ماند
+        // و کنترل‌های خودِ سایت روی تصویر جا می‌ماندند. حالا تا ۳۰ ثانیه ادامه دارد.
+        private const val FS_PROBE_TRIES = 60
+        private const val FS_PROBE_INTERVAL_MS = 500L
 
         private val TV_JS = """
 (function(){
@@ -144,8 +147,41 @@ class MainActivity : Activity() {
   function isFs(){ return document.fullscreenElement || document.webkitFullscreenElement; }
   function fsVideo(){
     var f = isFs(); if (!f) return null;
-    return f.tagName === 'VIDEO' ? f : f.querySelector('video');
+    if (f.tagName === 'VIDEO') return f;
+    // آی‌فریم: ویدیو داخل داکیومنتِ جداست و querySelector روی خودِ <iframe>
+    // هیچ‌وقت پیداش نمی‌کند؛ پس null برگردان تا pick() سراغ lastVideo برود.
+    // (تشخیص «فول‌اسکرینِ پلیر» بودنِ آی‌فریم سمت Kotlin انجام می‌شود.)
+    return f.querySelector('video');
   }
+  // مخفی‌کردن کنترل‌های خودِ سایت در فول‌اسکرین، تا فقط OSD برنامه بماند.
+  // کنترل‌های نیتیو را خاموش می‌کند و نوار کنترل پلیرهای رایجِ هم‌داکیومنت
+  // را با یک <style> موقت محو می‌کند؛ با خروج از فول‌اسکرین برمی‌گردند.
+  window.__tvHideSiteControls = function(){
+    try {
+      [].forEach.call(document.querySelectorAll('video'), function(v){
+        v.controls = false; v.removeAttribute('controls');
+      });
+      if (!document.getElementById('tv-hide-controls')) {
+        var s = document.createElement('style');
+        s.id = 'tv-hide-controls';
+        s.textContent = 'html.tv-hide-site-controls .plyr__controls,' +
+          'html.tv-hide-site-controls .jw-controlbar,' +
+          'html.tv-hide-site-controls .vjs-control-bar,' +
+          'html.tv-hide-site-controls .mejs__controls,' +
+          'html.tv-hide-site-controls video::-webkit-media-controls {' +
+          'opacity:0 !important;pointer-events:none !important;}';
+        (document.head || document.documentElement).appendChild(s);
+      }
+      document.documentElement.classList.add('tv-hide-site-controls');
+    } catch (e) {}
+  };
+  window.__tvShowSiteControls = function(){
+    try {
+      document.documentElement.classList.remove('tv-hide-site-controls');
+      var s = document.getElementById('tv-hide-controls');
+      if (s) s.remove();
+    } catch (e) {}
+  };
   var lastVideo = null, lastRoot = null;
   function pick(){
     var v = fsVideo(); if (v) return v;
@@ -173,6 +209,7 @@ class MainActivity : Activity() {
     return [v.currentTime || 0, isFinite(v.duration) ? v.duration : 0, v.paused];
   };
   window.__tvAfterExit = function(){
+    if (window.__tvShowSiteControls) window.__tvShowSiteControls();
     if (lastVideo && !lastVideo.paused) lastVideo.pause();
     if (document.activeElement && document.activeElement.tagName === 'IFRAME') document.activeElement.blur();
     var r = lastRoot || (lastVideo && rootOf(lastVideo));
@@ -295,6 +332,7 @@ class MainActivity : Activity() {
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var showingError = false
     private var fsTopVideo = false
+    private var fsProbing = false
     private var splashHidden = false
     private val handler = Handler(Looper.getMainLooper())
 
@@ -635,11 +673,13 @@ class MainActivity : Activity() {
 
     private fun exitFullscreen() {
         val v = customView ?: return
+        webView.evaluateJavascript("window.__tvShowSiteControls && window.__tvShowSiteControls()", null)
         hideOsdNow()
         fullscreenContainer.removeView(v)
         fullscreenContainer.visibility = View.GONE
         customView = null
         fsTopVideo = false
+        fsProbing = false
         customViewCallback?.onCustomViewHidden()
         customViewCallback = null
         webView.requestFocus()
@@ -654,17 +694,30 @@ class MainActivity : Activity() {
      * کمی دیرتر از باز شدن نمای سفارشی ست کند، پس چند بار می‌پرسیم؛ وگرنه
      * fsTopVideo گاهی اشتباه false می‌ماند و کنترل‌ها به‌جای OSD برنامه به
      * خودِ نمای ویدیو می‌روند و همان‌جا روی تصویر جا می‌مانند.
+     *
+     * فیکس: آی‌فریم هم پلیر حساب می‌شود (قبلاً querySelector('video') روی
+     * <iframe> همیشه null بود، پس همهٔ پخش‌های آی‌فریمی false می‌ماندند)،
+     * و پروب تا ۳۰ ثانیه ادامه دارد، نه فقط ۲٫۷ ثانیهٔ اول.
      */
     private fun probeFsVideo(attempt: Int = 0) {
-        if (customView == null) return
+        if (customView == null) { fsProbing = false; return }
+        if (attempt == 0) {
+            if (fsProbing) return
+            fsProbing = true
+        }
         webView.evaluateJavascript(
             "(function(){var f=document.fullscreenElement||document.webkitFullscreenElement;" +
-            "return !!(f&&(f.tagName==='VIDEO'||f.querySelector('video')));})()"
+            "return !!(f&&(f.tagName==='VIDEO'||f.tagName==='IFRAME'||f.querySelector('video')));})()"
         ) { r ->
-            if (customView == null) return@evaluateJavascript
+            if (customView == null) { fsProbing = false; return@evaluateJavascript }
             fsTopVideo = r == "true"
-            if (fsTopVideo) showOsd()
-            else if (attempt < FS_PROBE_TRIES) handler.postDelayed({ probeFsVideo(attempt + 1) }, 400)
+            if (fsTopVideo) {
+                fsProbing = false
+                // کنترل‌های خودِ سایت را خاموش کن تا فقط OSD برنامه بماند
+                webView.evaluateJavascript("window.__tvHideSiteControls && window.__tvHideSiteControls()", null)
+                showOsd()
+            } else if (attempt < FS_PROBE_TRIES) handler.postDelayed({ probeFsVideo(attempt + 1) }, FS_PROBE_INTERVAL_MS)
+            else fsProbing = false
         }
     }
 
@@ -733,6 +786,10 @@ class MainActivity : Activity() {
         }
 
         if (customView != null) {
+            // اگر پروبِ اول هنوز به نتیجه نرسیده بود (فول‌اسکرین دیر ست شد)،
+            // اولین دکمه‌ای که کاربر می‌زند دوباره چک کن؛ وگرنه تا آخرِ ویدیو
+            // در حالت fsTopVideo=false می‌مانیم و کنترل‌های سایت مخفی نمی‌شوند.
+            if (!fsTopVideo && down) probeFsVideo()
             if (fsTopVideo) {
                 when (code) {
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
