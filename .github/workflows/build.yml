@@ -1,6 +1,9 @@
 name: Build APK
 on: [push, workflow_dispatch]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -18,3 +21,12 @@ jobs:
         with:
           name: anobis-tv-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+      # APK را روی یک ریلیز ثابت می‌گذارد تا همیشه لینک دانلود مستقیم داشته باشد
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest-build --yes --cleanup-tag || true
+          gh release create latest-build app/build/outputs/apk/debug/app-debug.apk \
+            --title "آخرین بیلد" \
+            --notes "ساخته‌شده از کامیت $GITHUB_SHA"
